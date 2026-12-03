@@ -29,4 +29,5 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add data/campaigns.json data/first-seen.json data/geo-cache.json data/places.json
           git diff --cached --quiet || git commit -m "캠페인 목록 갱신 $(TZ=Asia/Seoul date +%F)"
-          git push
+          # 그사이 PC가 먼저 올렸으면 (강남맛집·레뷰·미블까지 담긴 더 완전한 결과) 이번 결과는 버리고 성공으로 끝낸다
+          git push || { git fetch -q origin main; echo "PC가 더 최신 목록을 먼저 올려서 이번 결과는 올리지 않아요."; }
