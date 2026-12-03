@@ -64,7 +64,7 @@ const DETAIL = {
 };
 
 // rows 중 위치를 아는 캠페인에 lat/lng/exact 를 붙인다. maxFetch 만큼만 새 상세 페이지를 읽는다.
-export async function addPlaces(rows, placesPath, geoCachePath, { maxFetch = 900, prune = true, log = console.log } = {}) {
+export async function addPlaces(rows, placesPath, geoCachePath, { maxFetch = 900, prune = true, log = console.log, onProgress = () => {} } = {}) {
   let places = {}, geoCache = {};
   try { places = JSON.parse(await readFile(placesPath, "utf8")); } catch (e) { if (e.code !== "ENOENT") log(`위치 기록을 읽지 못해 새로 시작해요: ${e.message}`); }
   try { geoCache = JSON.parse(await readFile(geoCachePath, "utf8")); } catch {}
@@ -90,6 +90,7 @@ export async function addPlaces(rows, placesPath, geoCachePath, { maxFetch = 900
       } catch (err) {
         if (/Nominatim/.test(err.message)) { if (!geoStopped) log(`주소 위치 찾기 중단: ${err.message}`); geoStopped = true; }
       }
+      if (fetched % 25 === 0) onProgress(fetched, Math.min(todo.length, maxFetch));
       // 중간에 끊겨도 진행분이 남도록 200개마다 저장
       if (fetched % 200 === 0) await saveSoon();
     }

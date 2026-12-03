@@ -153,6 +153,16 @@ button { cursor: pointer; }
 .map-pop ul { margin: 0; padding-left: 16px; display: grid; gap: 3px; }
 .map-pop a { color: #2A52D4; }
 .map-pop span { color: #5B6578; font-size: 12.5px; }
+.pc-prog { display: grid; gap: 6px; padding: 12px; border-radius: var(--r-sm); background: var(--sunken); }
+.pc-prog-top { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
+.pc-prog-top .num { font: 700 18px var(--f-num); color: var(--accent); }
+.pc-prog .bar { height: 10px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.pc-prog .bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: inherit; transition: width .6s ease; }
+.pc-prog.done .bar i { background: #1F9D55; }
+.pc-prog.done .pc-prog-top .num { color: #1F9D55; }
+.pc-prog.err .bar i { background: #D93F3F; }
+.pc-prog.err .pc-prog-top .num { color: #D93F3F; }
+.pc-prog p { margin: 0; font-size: 13px; color: var(--muted); }
 .steps-note { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 .map-pop button { justify-self: start; border: 0; background: #151D2E; color: #fff; border-radius: 999px; padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
 .results-head h2 { margin: 0; font: 700 17px var(--f-display); letter-spacing: -.02em; }
@@ -441,6 +451,11 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
           <a class="btn" href="https://github.com/hellogit4512/campaign-moa/actions/workflows/daily-sync.yml" target="_blank" rel="noopener noreferrer">GitHub에서 보기</a>
         </div>
         <p id="runMsg"></p>
+        <div class="pc-prog" id="pcProg" hidden>
+          <div class="pc-prog-top"><b>PC 수집</b><span class="num" id="pcPct">0%</span></div>
+          <div class="bar" role="progressbar" aria-label="PC 수집 진행률" aria-valuemin="0" aria-valuemax="100" id="pcBar"><i></i></div>
+          <p id="pcMsg"></p>
+        </div>
         <div class="runs" id="runs"></div>
       </div>
 
@@ -1085,6 +1100,7 @@ async function renderAdmin() {
     return `<tr><td><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.name)}</a></td><td class="num">${fmt(live.get(s.id) || 0)}</td><td class="${stale || s.status === "login_required" ? "bad" : ""}">${esc(w)}</td><td>${esc(METHOD[s.method] || s.method || "")}</td></tr>`;
   }).join("");
   loadRuns();
+  loadProgress();
 }
 
 async function loadRuns() {
@@ -1117,11 +1133,48 @@ async function runSync(all) {
     if (res.status !== 204) throw new Error(`GitHub 응답 ${res.status}`);
     $("#runMsg").textContent = `${all ? "전국" : "서울·경기"} 수집을 요청했어요. GitHub 결과는 5분쯤, PC가 켜져 있으면 강남맛집·레뷰·미블까지 20분쯤 뒤 반영돼요.`;
     setTimeout(loadRuns, 5000);
+    requestedAt = Date.now(); loadProgress();
   } catch (err) {
     $("#runMsg").textContent = err.message;
   } finally {
     $("#runSync").disabled = $("#runSyncAll").disabled = false;
   }
+}
+// PC 수집 진행률: PC가 GitHub status 브랜치에 올리는 progress.json 을 10초마다 읽는다
+let requestedAt = 0, progTimer = 0;
+async function loadProgress() {
+  clearTimeout(progTimer);
+  const token = getToken();
+  if (!adminUser || !token || location.hash !== "#admin") return;
+  const box = $("#pcProg");
+  let p = null;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${REPO}/contents/progress.json?ref=status`, { headers: { Accept: "application/vnd.github.raw+json", Authorization: `Bearer ${token}`, "X-GitHub-Api-Version": "2022-11-28" }, cache: "no-store" });
+    if (res.ok) p = await res.json();
+  } catch {}
+  const mins = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? "1분 안" : `${m}분`; };
+  const waitingPC = requestedAt && (!p || Date.parse(p.startedAt) < requestedAt - 60e3);
+  box.hidden = !p && !waitingPC;
+  if (box.hidden) { progTimer = setTimeout(loadProgress, 30e3); return; }
+  let pct = 0, msg = "", cls = "";
+  if (waitingPC) {
+    msg = `PC가 요청을 받기를 기다리는 중이에요 (5분 안, ${mins(Date.now() - requestedAt)} 지남). PC가 꺼져 있으면 시작되지 않아요.`;
+  } else {
+    pct = p.pct;
+    const took = mins(Date.parse(p.updatedAt) - Date.parse(p.startedAt));
+    const quiet = Date.now() - Date.parse(p.updatedAt);
+    if (p.error) { cls = "err"; msg = `${p.msg} · ${new Date(p.updatedAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}`; }
+    else if (p.done) { cls = "done"; msg = `${p.msg} · ${took} 걸림 (${new Date(p.updatedAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })})`; }
+    else if (quiet > 10 * 60e3) { cls = "err"; msg = `${p.msg} — ${mins(quiet)}째 소식이 없어요. PC가 꺼졌거나 멈췄을 수 있어요.`; }
+    else msg = `${p.msg} · 시작한 지 ${mins(Date.now() - Date.parse(p.startedAt))}`;
+  }
+  box.className = `pc-prog ${cls}`;
+  $("#pcPct").textContent = waitingPC ? "대기" : `${pct}%`;
+  $("#pcBar").firstElementChild.style.width = `${pct}%`;
+  $("#pcBar").setAttribute("aria-valuenow", pct);
+  $("#pcMsg").textContent = msg;
+  const busy = waitingPC || (p && !p.done && !p.error);
+  progTimer = setTimeout(loadProgress, busy ? 10e3 : 60e3);
 }
 $("#runSync").onclick = () => runSync(false);
 $("#runSyncAll").onclick = () => runSync(true);

@@ -11,6 +11,7 @@ import { LOCAL_COLLECTORS } from "./collectors.mjs";
 import { MORE_COLLECTORS } from "./collectors-more.mjs";
 import { addCoords } from "./geo.mjs";
 import { addPlaces } from "./places.mjs";
+import { progress, progressFlush } from "./progress.mjs";
 
 const API = "https://campaign-moa.greenorbit3.chatgpt.site/api/campaigns?format=compact";
 const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), "data");
@@ -68,7 +69,14 @@ const localStatus = {};
 const DIRECT = { ...LOCAL_COLLECTORS, ...MORE_COLLECTORS };
 // 플랫폼마다 다른 사이트라 한꺼번에 돌린다 (한 사이트 안에서는 각 수집기가 천천히 요청). 로그인 수집도 같이 시작.
 const t0 = Date.now();
-const loginJob = runLogin();
+// 진행률: 받기 0~3%, 플랫폼 수집 3~60%, 위치 찾기 60~95%, 올리기 95~100%
+const waiting = new Set(Object.entries(DIRECT).filter(([id]) => !EXCLUDED.has(id)).map(([, c]) => c.name));
+const useLogin = !process.env.MOA_NO_LOGIN && existsSync(join(dirname(fileURLToPath(import.meta.url)), "browser-profile"));
+if (useLogin) waiting.add("레뷰·미블");
+const totalJobs = waiting.size;
+const jobDone = (name) => { waiting.delete(name); progress(3 + 57 * (1 - waiting.size / totalJobs), waiting.size ? `수집 중: ${[...waiting].join(", ")}` : "수집 끝, 정리 중"); };
+progress(3, `수집 중: ${[...waiting].join(", ")}`);
+const loginJob = runLogin().finally(() => { if (useLogin) jobDone("레뷰·미블"); });
 await Promise.all(Object.entries(DIRECT).map(async ([id, c]) => {
   if (EXCLUDED.has(id)) return; // 사이트에서 뺀 플랫폼은 요청도 하지 않는다
   const t = Date.now();
@@ -83,6 +91,7 @@ await Promise.all(Object.entries(DIRECT).map(async ([id, c]) => {
     localStatus[id] = { status: "error", error: err.message };
     console.warn(`직접 수집 실패 ${c.name}: ${err.message} — 서버 목록 사용`);
   }
+  jobDone(c.name);
 }));
 await loginJob;
 console.log(`수집 끝: ${Math.round((Date.now() - t0) / 1000)}초`);
@@ -153,7 +162,10 @@ for (const c of candidates) {
   kept.push(c);
 }
 // 지도용 좌표: 상세 페이지의 정확한 위치(처음 보는 캠페인만) → 없으면 동네 단위
-await addPlaces(kept, join(OUT_DIR, "places.json"), join(OUT_DIR, "geo-cache.json"));
+progress(60, "지도 위치 찾는 중");
+await addPlaces(kept, join(OUT_DIR, "places.json"), join(OUT_DIR, "geo-cache.json"), {
+  onProgress: (n, total) => progress(60 + 35 * (n / total), `지도 위치 찾는 중 (${n}/${total}곳)`),
+});
 await addCoords(kept, join(OUT_DIR, "geo-cache.json"));
 const rows = [];
 for (const c of kept) {
@@ -201,3 +213,5 @@ await writeFile(firstSeenPath, JSON.stringify(firstSeen));
 const stale = sources.filter((s) => s.lastSyncAt && (Date.now() - Date.parse(s.lastSyncAt)) > 3 * 86400e3);
 console.log(`완료: 진행 중 ${rows.length}개 저장 (${todayKST})`);
 if (stale.length) console.log(`3일 넘게 갱신 안 된 플랫폼: ${stale.map((s) => s.name).join(", ")}`);
+progress(95, "GitHub에 올리는 중");
+await progressFlush();
