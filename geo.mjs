@@ -10,7 +10,7 @@ const FULL = { 서울: "서울특별시", 경기: "경기도", 인천: "인천�
 async function search(q) {
   await sleep(1100);
   const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=kr&accept-language=ko&q=${encodeURIComponent(q)}`;
-  const res = await fetch(url, { headers: { "User-Agent": UA } });
+  const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`Nominatim ${res.status}`);
   const j = await res.json();
   return j[0] ? [Math.round(Number(j[0].lat) * 1e5) / 1e5, Math.round(Number(j[0].lon) * 1e5) / 1e5] : null;

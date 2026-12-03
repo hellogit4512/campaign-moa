@@ -35,7 +35,7 @@ function nominatim(q) {
 }
 async function nominatimNow(q) {
   await sleep(1100);
-  const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=kr&accept-language=ko&q=${encodeURIComponent(q)}`, { headers: { "User-Agent": GEO_UA } });
+  const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=kr&accept-language=ko&q=${encodeURIComponent(q)}`, { headers: { "User-Agent": GEO_UA }, signal: AbortSignal.timeout(20_000) }); // 응답이 없으면 20초 뒤 포기 (멈춤 방지)
   if (!res.ok) throw new Error(`Nominatim ${res.status}`);
   const j = await res.json();
   return j[0] ? [round(+j[0].lat), round(+j[0].lon)] : null;

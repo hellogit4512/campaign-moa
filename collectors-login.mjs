@@ -126,6 +126,7 @@ export async function runLoginCollectors(today, log = console.log) {
     ctx = await openBrowser({ headless: true });
   } catch (err) {
     for (const id of Object.keys(LOGIN_COLLECTORS)) status[id] = { status: "error", error: `브라우저를 열지 못했어요: ${err.message}` };
+    log(`로그인 수집 실패: 크롬을 열지 못했어요 (${err.message.split("\n")[0]}) — 레뷰·미블은 지난 결과를 써요`);
     return { results, status };
   }
   for (const [id, c] of Object.entries(LOGIN_COLLECTORS)) {
