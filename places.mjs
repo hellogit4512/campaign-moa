@@ -26,7 +26,14 @@ function fromLatLon(html) {
   return lat && lon ? [round(+lat), round(+lon)] : null;
 }
 
-async function nominatim(q) {
+// OpenStreetMap 은 1초에 1번만 — 여러 플랫폼이 동시에 돌아도 여기서 한 줄로 세운다
+let geoQueue = Promise.resolve();
+function nominatim(q) {
+  const run = geoQueue.then(() => nominatimNow(q));
+  geoQueue = run.catch(() => {});
+  return run;
+}
+async function nominatimNow(q) {
   await sleep(1100);
   const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=kr&accept-language=ko&q=${encodeURIComponent(q)}`, { headers: { "User-Agent": GEO_UA } });
   if (!res.ok) throw new Error(`Nominatim ${res.status}`);
@@ -59,26 +66,35 @@ const DETAIL = {
 // rows 중 위치를 아는 캠페인에 lat/lng/exact 를 붙인다. maxFetch 만큼만 새 상세 페이지를 읽는다.
 export async function addPlaces(rows, placesPath, geoCachePath, { maxFetch = 900, prune = true, log = console.log } = {}) {
   let places = {}, geoCache = {};
-  try { places = JSON.parse(await readFile(placesPath, "utf8")); } catch {}
+  try { places = JSON.parse(await readFile(placesPath, "utf8")); } catch (e) { if (e.code !== "ENOENT") log(`위치 기록을 읽지 못해 새로 시작해요: ${e.message}`); }
   try { geoCache = JSON.parse(await readFile(geoCachePath, "utf8")); } catch {}
-  let fetched = 0, found = 0;
+  let fetched = 0, found = 0, geoStopped = false;
   const todo = rows.filter((r) => DETAIL[r.platform] && !(r.id in places) && r.url);
-  for (const r of todo) {
-    if (fetched >= maxFetch) break;
-    try {
-      await sleep(350);
-      fetched++;
-      const res = await fetch(r.url, { headers: { "User-Agent": UA } });
-      if (!res.ok) { places[r.id] = 0; continue; }
-      const hit = await DETAIL[r.platform](await res.text(), geoCache);
-      places[r.id] = hit && inKorea(hit[0], hit[1]) ? hit : 0;
-      if (places[r.id]) found++;
-    } catch (err) {
-      if (/Nominatim/.test(err.message)) { log(`주소 위치 찾기 중단: ${err.message}`); break; }
+  // 플랫폼마다 따로 줄을 세워 동시에 읽는다 (같은 사이트엔 0.35초에 한 번씩만)
+  const byPlat = new Map();
+  for (const r of todo) { if (!byPlat.has(r.platform)) byPlat.set(r.platform, []); byPlat.get(r.platform).push(r); }
+  let saving = null;
+  const saveSoon = () => (saving ??= Promise.all([writeFile(placesPath, JSON.stringify(places)), writeFile(geoCachePath, JSON.stringify(geoCache))]).finally(() => { saving = null; }));
+  await Promise.all([...byPlat.values()].map(async (list) => {
+    for (const r of list) {
+      if (fetched >= maxFetch) break;
+      if (geoStopped && r.platform === "gangnam") break;
+      try {
+        await sleep(350);
+        fetched++;
+        const res = await fetch(r.url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(20_000) });
+        if (!res.ok) { places[r.id] = 0; continue; }
+        const hit = await DETAIL[r.platform](await res.text(), geoCache);
+        places[r.id] = hit && inKorea(hit[0], hit[1]) ? hit : 0;
+        if (places[r.id]) found++;
+      } catch (err) {
+        if (/Nominatim/.test(err.message)) { if (!geoStopped) log(`주소 위치 찾기 중단: ${err.message}`); geoStopped = true; }
+      }
+      // 중간에 끊겨도 진행분이 남도록 200개마다 저장
+      if (fetched % 200 === 0) await saveSoon();
     }
-    // 중간에 끊겨도 진행분이 남도록 200개마다 저장
-    if (fetched % 200 === 0) { await writeFile(placesPath, JSON.stringify(places)); await writeFile(geoCachePath, JSON.stringify(geoCache)); }
-  }
+  }));
+  await saving;
   // 목록에서 사라진 캠페인 기록은 정리 (rows 가 전체 목록일 때만)
   if (prune) {
     const alive = new Set(rows.map((r) => r.id));

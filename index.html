@@ -153,6 +153,7 @@ button { cursor: pointer; }
 .map-pop ul { margin: 0; padding-left: 16px; display: grid; gap: 3px; }
 .map-pop a { color: #2A52D4; }
 .map-pop span { color: #5B6578; font-size: 12.5px; }
+.steps-note { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 .map-pop button { justify-self: start; border: 0; background: #151D2E; color: #fff; border-radius: 999px; padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
 .results-head h2 { margin: 0; font: 700 17px var(--f-display); letter-spacing: -.02em; }
 .results-head h2 .num { color: var(--accent); }
@@ -429,7 +430,11 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 
       <div class="panel">
         <h3>지금 수집 실행</h3>
-        <p>GitHub에서 수집을 바로 돌려요. 5분쯤 뒤 사이트에 반영돼요. 레뷰·미블·데일리뷰·포블로그·강남맛집·메타체험단은 GitHub에서 접속이 막혀 있어서 마지막 PC 수집 결과(3일 이내)를 그대로 써요.</p>
+        <p>누르면 두 군데서 수집이 돌아요.</p>
+        <ul class="steps-note">
+          <li><b>GitHub</b>: 바로 시작해서 5분쯤 뒤 반영. 다만 강남맛집·레뷰·미블은 GitHub에서 접속이 막혀 있어 지난 결과를 그대로 써요.</li>
+          <li><b>집 PC</b>: 켜져 있으면 5분 안에 요청을 받아 <b>전체</b>를 다시 수집해요 (15분 안팎). 이 결과가 최종으로 올라가요.</li>
+        </ul>
         <div class="btns">
           <button class="btn primary" type="button" id="runSync">서울·경기 수집</button>
           <button class="btn" type="button" id="runSyncAll">전국 수집</button>
@@ -1110,7 +1115,7 @@ async function runSync(all) {
     });
     if (res.status === 401 || res.status === 403 || res.status === 404) throw new Error("토큰이 맞지 않거나 권한이 없어요. Actions 쓰기 권한이 있는지 확인해 주세요.");
     if (res.status !== 204) throw new Error(`GitHub 응답 ${res.status}`);
-    $("#runMsg").textContent = `${all ? "전국" : "서울·경기"} 수집을 시작했어요. 5분쯤 뒤 새로고침하면 반영돼요.`;
+    $("#runMsg").textContent = `${all ? "전국" : "서울·경기"} 수집을 요청했어요. GitHub 결과는 5분쯤, PC가 켜져 있으면 강남맛집·레뷰·미블까지 20분쯤 뒤 반영돼요.`;
     setTimeout(loadRuns, 5000);
   } catch (err) {
     $("#runMsg").textContent = err.message;

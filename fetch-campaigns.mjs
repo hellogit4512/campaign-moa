@@ -66,23 +66,30 @@ const firstSeen = await readJSON(firstSeenPath, {});
 const local = {};
 const localStatus = {};
 const DIRECT = { ...LOCAL_COLLECTORS, ...MORE_COLLECTORS };
-for (const [id, c] of Object.entries(DIRECT)) {
-  if (EXCLUDED.has(id)) continue; // 사이트에서 뺀 플랫폼은 요청도 하지 않는다
+// 플랫폼마다 다른 사이트라 한꺼번에 돌린다 (한 사이트 안에서는 각 수집기가 천천히 요청). 로그인 수집도 같이 시작.
+const t0 = Date.now();
+const loginJob = runLogin();
+await Promise.all(Object.entries(DIRECT).map(async ([id, c]) => {
+  if (EXCLUDED.has(id)) return; // 사이트에서 뺀 플랫폼은 요청도 하지 않는다
+  const t = Date.now();
   try {
     const list = await c.run(todayKST);
     // 0개면 사이트 구조가 바뀌었을 가능성이 커서 실패로 본다 (지난 결과나 서버 목록을 대신 씀)
     if (!list.length) throw new Error("가져온 캠페인이 0개");
     local[id] = list;
     localStatus[id] = { status: "success", records: list.length, lastSyncAt: new Date().toISOString(), url: c.url, name: c.name };
-    console.log(`직접 수집 ${c.name}: ${local[id].length}개`);
+    console.log(`직접 수집 ${c.name}: ${local[id].length}개 (${Math.round((Date.now() - t) / 1000)}초)`);
   } catch (err) {
     localStatus[id] = { status: "error", error: err.message };
     console.warn(`직접 수집 실패 ${c.name}: ${err.message} — 서버 목록 사용`);
   }
-}
+}));
+await loginJob;
+console.log(`수집 끝: ${Math.round((Date.now() - t0) / 1000)}초`);
 // 레뷰·미블은 로그인한 크롬 프로필이 있는 PC에서만 수집한다 (GitHub Actions 에서는 건너뜀)
 // 크롬은 분리된 별도 프로세스(run-login.mjs)에서 돌려서, 크롬 종료 신호가 이 작업까지 끄지 못하게 한다
-if (!process.env.MOA_NO_LOGIN && existsSync(join(dirname(fileURLToPath(import.meta.url)), "browser-profile"))) {
+async function runLogin() {
+  if (process.env.MOA_NO_LOGIN || !existsSync(join(dirname(fileURLToPath(import.meta.url)), "browser-profile"))) return;
   const { LOGIN_COLLECTORS } = await import("./collectors-login.mjs");
   const here = dirname(fileURLToPath(import.meta.url));
   const outPath = join(OUT_DIR, "login-result.tmp.json");

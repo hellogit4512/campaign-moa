@@ -1,6 +1,8 @@
 # GitHub에 올려서 쓸 때: 매일 오전 7시(KST)에 캠페인 목록을 새로 받아 커밋합니다.
 # GitHub Pages(또는 Netlify/Vercel)가 이 저장소를 배포하면 사이트가 매일 자동으로 갱신돼요.
 name: 매일 캠페인 수집
+# 관리자 버튼으로 실행하면 제목에 범위를 적어 둔다 — PC(watch-request.ps1)가 이 제목을 보고 같은 범위로 수집한다
+run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.all && '관리자 요청: 전국' || '관리자 요청: 서울·경기') || '매일 캠페인 수집' }}
 on:
   schedule:
     - cron: "0 22 * * *" # UTC 22:00 = KST 07:00
