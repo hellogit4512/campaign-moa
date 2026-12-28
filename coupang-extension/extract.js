@@ -67,7 +67,8 @@
   // 처음에 10개만 보이고 아래로 내리면 더 불러온다 (전체 개수는 data-total-writable).
   async function reviewable() {
     const items = () => document.querySelectorAll("li.my-review__writable__list");
-    const total = Number((document.querySelector("[data-total-writable]") || {}).dataset?.totalWritable) || 0;
+    const totalEl = document.querySelector("[data-total-writable]");
+    const total = totalEl ? Number(totalEl.dataset.totalWritable) || 0 : null; // 못 찾으면 null (0개와 구분)
     let last = -1, same = 0;
     for (let i = 0; i < 20 && items().length < total && same < 3; i++) {
       window.scrollTo(0, document.body.scrollHeight);
@@ -96,7 +97,7 @@
         url: `https://www.coupang.com/vp/products/${ref.productId}${ref.vendorItemId ? `?vendorItemId=${ref.vendorItemId}` : ""}`,
       });
     }
-    return { title: document.title, url: location.href, total, orders: out.slice(0, 60) };
+    return { title: document.title, url: location.href, total, loaded: items().length, orders: out.slice(0, 60) };
   }
 
   // ── 상품 페이지 (www.coupang.com/vp/products/…) ──

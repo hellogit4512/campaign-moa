@@ -1037,18 +1037,39 @@ window.addEventListener("message", (e) => {
   const m = e.data;
   if (m.type === "rw-ext-ready") {
     $("#extBox").hidden = false; $("#extHow").hidden = true;
+    const [a, b] = String(m.version || "0.0").split(".").map(Number);
+    if (a > 1 || (a === 1 && b >= 2)) { extCanRefresh = true; autoRefresh(); }
+    else $("#extStatus").textContent = "확장 프로그램을 새 버전으로 바꾸면 쿠팡에 이미 리뷰를 올린 상품이 자동으로 빠져요. chrome://extensions 에서 새로고침(↻)을 눌러 주세요.";
   } else if (m.type === "rw-ext-progress") {
     $("#extStatus").textContent = m.text;
     $("#extStatus").style.color = m.error ? "var(--danger)" : "";
     if (m.done || m.error) { $("#extCollect").disabled = false; $("#extCollect").textContent = "쿠팡에서 주문·상품평 자동으로 가져오기"; }
   } else if (m.type === "rw-ext-data") {
+    const before = LIST ? LIST.orders.map(orderId) : [];
     const j = sanitize(m.data);
-    if (!j) return;
+    if (!j) {
+      // 빈 목록은 쿠팡에 리뷰 쓸 상품이 하나도 없다는 뜻이다
+      if (m.data && Array.isArray(m.data.orders) && !m.data.orders.length) { store.del(ORDERS_KEY); showOrders(null); }
+      return;
+    }
     store.set(ORDERS_KEY, JSON.stringify(j));
     showOrders(j);
-    if (!m.cached) toast(`주문 ${j.orders.length}건과 상품평을 가져왔어요`);
+    if (m.auto) {
+      const now = new Set(j.orders.map(orderId)), gone = before.filter((id) => !now.has(id)).length;
+      if (gone) toast(`쿠팡에 리뷰를 올린 상품 ${gone}개를 뺐어요`);
+    } else if (!m.cached) toast(`주문 ${j.orders.length}건과 상품평을 가져왔어요`);
   }
 });
+// 페이지를 열거나 다시 돌아왔을 때, 쿠팡에서 아직 리뷰를 안 쓴 상품만 남았는지 확인한다 (10분에 한 번까지)
+let extCanRefresh = false;
+const AUTO_KEY = "review-writer:auto-at", AUTO_GAP = 10 * 60 * 1000;
+function autoRefresh() {
+  if (!extCanRefresh || document.hidden || busyWriting || !$("#sendPanel").hidden || $("#extCollect").disabled) return;
+  if (Date.now() - Math.max(Number(store.get(AUTO_KEY)) || 0, LIST ? Date.parse(LIST.fetchedAt) || 0 : 0) < AUTO_GAP) return;
+  store.set(AUTO_KEY, String(Date.now()));
+  window.postMessage({ type: "rw-ext-refresh" }, location.origin);
+}
+document.addEventListener("visibilitychange", autoRefresh);
 $("#extCollect").onclick = () => {
   $("#extCollect").disabled = true;
   $("#extCollect").innerHTML = '<span class="spinner"></span>가져오는 중…';

@@ -8,6 +8,7 @@ const REVIEWABLE = "https://my.coupang.com/productreview/reviewable";
 const REVIEW_TTL = 7 * 24 * 3600 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let running = false;
+let queued = null; // 조용히 확인하는 중에 '가져오기'를 누르면, 끝나고 이어서 한다
 
 function say(tabId, text, extra = {}) {
   if (tabId == null) return;
@@ -35,9 +36,55 @@ async function run(tabId, name) {
   return res && res.result;
 }
 
-async function collect(reportTabId) {
-  if (running) { say(reportTabId, "이미 가져오는 중이에요…"); return; }
+// 목록만 조용히 다시 확인한다 (1.2.0). 휴대폰에서 썼든 PC에서 썼든, 쿠팡에 리뷰를 올린 상품은 '리뷰 작성' 화면에서 사라진다.
+// 앞으로 탭을 꺼내지 않고, 상품평은 새로 읽지 않는다. 확실하지 않으면 있던 목록을 그대로 둔다.
+async function refresh(reportTabId) {
+  if (running) return;
+  const { rwData } = await chrome.storage.local.get("rwData");
+  if (!rwData || running) return; // 한 번도 가져온 적이 없으면 하지 않는다
   running = true;
+  let work = null;
+  try {
+    say(reportTabId, "쿠팡에 이미 리뷰를 올린 상품이 있는지 확인하는 중…");
+    work = await chrome.tabs.create({ url: "about:blank", active: false });
+    const at = await go(work.id, REVIEWABLE);
+    if (/login\.coupang\.com/.test(at)) { say(reportTabId, "쿠팡 로그인이 풀려서 목록을 확인하지 못했어요. 아래 목록은 지난번에 가져온 거예요.", { error: true }); return; }
+    const list = await run(work.id, "reviewable");
+    const readAt = new Date().toISOString();
+    const orders = list && !/access denied/i.test(list.title) ? currentOrders(list, rwData.orders || []) : null;
+    if (!orders) { say(reportTabId, "목록을 끝까지 확인하지 못해 그대로 뒀어요. 위 버튼을 누르면 새로 가져와요.", { error: true }); return; }
+    const { rwReviewCacheBest = {} } = await chrome.storage.local.get("rwReviewCacheBest");
+    const data = { fetchedAt: readAt, orders: orders.map((o) => ({ ...o, reviews: (rwReviewCacheBest[o.vid] && rwReviewCacheBest[o.vid].reviews) || [] })) };
+    await chrome.storage.local.set({ rwData: data });
+    const fresh = orders.filter((o) => !rwReviewCacheBest[o.vid]).length;
+    say(reportTabId, `방금 쿠팡에서 확인했어요. 리뷰 쓸 상품 ${orders.length}개${fresh ? ` (새 상품 ${fresh}개의 상품평은 위 버튼을 누르면 가져와요)` : ""}`, { done: true });
+    if (reportTabId != null) chrome.tabs.sendMessage(reportTabId, { type: "rw-ext-data", data, auto: true }).catch(() => {});
+  } catch (e) {
+    say(reportTabId, `목록을 확인하다 멈췄어요: ${e.message}`, { error: true });
+  } finally {
+    if (work) chrome.tabs.remove(work.id).catch(() => {});
+    running = false;
+    if (queued) { const q = queued; queued = null; collect(q.tabId); }
+  }
+}
+// 지금 리뷰 쓸 상품 전체. 뒤쪽 탭에서는 처음 10개만 불러와질 수 있어서, 그 뒤쪽은 예전 목록으로 잇고
+// 합친 개수가 쿠팡이 알려 준 전체 개수와 딱 맞을 때만 믿는다. 아니면 null.
+function currentOrders(list, old) {
+  const got = list.orders || [];
+  if (list.total == null) return null; // 전체 개수를 못 읽었으면 화면이 바뀐 것일 수 있다
+  if (list.total === 0) return list.loaded === 0 ? [] : null;
+  if (list.loaded >= list.total) return got.length ? got : null;
+  const has = new Set(got.map((o) => o.vid));
+  const lastAt = old.reduce((at, o, i) => (has.has(o.vid) ? i : at), -1);
+  if (lastAt < 0) return null;
+  const merged = [...got, ...old.slice(lastAt + 1)];
+  return merged.length === list.total ? merged : null;
+}
+
+async function collect(reportTabId) {
+  if (running === "collect") { say(reportTabId, "이미 가져오는 중이에요…"); return; }
+  if (running) { queued = { tabId: reportTabId }; return; }
+  running = "collect";
   let work = null;
   try {
     const report = reportTabId != null ? await chrome.tabs.get(reportTabId).catch(() => null) : null;
@@ -51,12 +98,23 @@ async function collect(reportTabId) {
       return;
     }
     say(reportTabId, "리뷰 쓸 상품 목록을 읽는 중… (아래로 내려 전부 불러와요)");
-    const list = await run(work.id, "reviewable");
+    let list = await run(work.id, "reviewable");
+    if (list && list.loaded < list.total) {
+      // 뒤쪽 탭에서는 아래로 내려도 더 안 불러와질 때가 있어서, 잠깐 앞으로 꺼내 다시 읽는다
+      await chrome.tabs.update(work.id, { active: true });
+      list = (await run(work.id, "reviewable").catch(() => null)) || list;
+      if (reportTabId != null) await chrome.tabs.update(reportTabId, { active: true }).catch(() => {});
+    }
+    const readAt = new Date().toISOString();
     if (!list || /access denied/i.test(list.title)) { say(reportTabId, "쿠팡이 잠시 막았어요. 몇 분 뒤 다시 눌러 주세요.", { error: true }); return; }
     const orders = list.orders || [];
     if (!orders.length) {
       say(reportTabId, list.total === 0 ? "리뷰를 쓸 상품이 없어요. 모두 작성하셨네요!" : "리뷰 쓸 상품을 못 찾았어요. 쿠팡 화면이 바뀌었을 수 있어요.", { error: list.total !== 0, done: true });
-      if (list.total === 0) { await chrome.storage.local.set({ rwData: { fetchedAt: new Date().toISOString(), orders: [] } }); }
+      if (list.total === 0) {
+        const data = { fetchedAt: readAt, orders: [] };
+        await chrome.storage.local.set({ rwData: data });
+        if (reportTabId != null) chrome.tabs.sendMessage(reportTabId, { type: "rw-ext-data", data }).catch(() => {});
+      }
       return;
     }
 
@@ -81,7 +139,7 @@ async function collect(reportTabId) {
     }
 
     const data = {
-      fetchedAt: new Date().toISOString(),
+      fetchedAt: readAt, // 상품평까지 다 읽은 때가 아니라 목록을 읽은 때
       orders: orders.map((o) => ({ ...o, reviews: (rwReviewCacheBest[o.vid] && rwReviewCacheBest[o.vid].reviews) || [] })),
     };
     await chrome.storage.local.set({ rwData: data });
@@ -98,6 +156,7 @@ async function collect(reportTabId) {
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg && msg.cmd === "collect") collect(sender.tab ? sender.tab.id : null);
+  if (msg && msg.cmd === "refresh") refresh(sender.tab ? sender.tab.id : null);
 });
 
 // 확장 프로그램 아이콘을 누르면 리뷰 작성기를 열고 바로 가져오기 시작
