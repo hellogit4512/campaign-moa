@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>쿠팡 리뷰 작성기</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-title" content="리뷰 작성기">
+<meta name="theme-color" content="#151D2E">
 <style>
 :root {
   --bg: #F3F5F8; --surface: #FFFFFF; --sunken: #E9EDF3; --ink: #151D2E; --muted: #5B6578; --faint: #8A93A5; --line: #DEE3EB;
@@ -83,6 +88,19 @@ select { width: 100%; font: inherit; color: var(--ink); background: var(--bg); b
 .out-title { font-weight: 700; }
 .btn:disabled { opacity: .5; cursor: default; }
 .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 6px; }
+.quick { margin-bottom: 16px; }
+.quick .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.quick .pick .btn { padding: 16px 8px; font-size: 16px; }
+.quick .pick .main { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.quick .status { margin-top: 10px; font-size: 14px; color: var(--muted); white-space: pre-wrap; }
+.quick .status:empty { display: none; }
+.quick .status.bad { color: var(--danger); }
+.quick details { margin-top: 12px; font-size: 14px; }
+@media (max-width: 820px) {
+  input[type=text], input[type=password], textarea, select { font-size: 16px !important; } /* 아이폰이 글칸을 누를 때 화면을 확대하지 않게 */
+  #ordersCard.none { display: none; } /* 확장 프로그램·즐겨찾기 버튼은 PC에서만 된다 */
+  #ordersCard.none + .card { margin-top: 0; }
+}
 @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
@@ -90,6 +108,28 @@ select { width: 100%; font: inherit; color: var(--ink); background: var(--bg); b
 <main>
   <h1>쿠팡 리뷰 작성기</h1>
   <p class="sub">직접 찍은 사진과 짧은 메모·별점·배송 정보를 넣으면 Gemini가 템플릿대로 상품평을 써 줘요. 메모가 비어 있으면 사진을 보고 긍정적으로 써요.</p>
+
+  <section class="card quick">
+    <h2>사진만 고르면 바로 써요</h2>
+    <label class="f" for="quickNote">한마디 <span class="hint">비워도 돼요 · 사진 고르기 전에 적어 주세요</span></label>
+    <input type="text" id="quickNote" placeholder="예: 튼튼한데 뚜껑이 좀 뻑뻑">
+    <div class="pick">
+      <button class="btn" id="quickCam">사진 찍기</button>
+      <button class="btn main" id="quickAlbum">사진 고르기</button>
+    </div>
+    <input type="file" id="camFile" accept="image/*" capture="environment" hidden>
+    <input type="file" id="albumFile" accept="image/*" multiple hidden>
+    <div class="status" id="quickMsg" role="status"></div>
+    <button class="btn small" id="install" style="margin-top:10px" hidden>홈 화면에 앱으로 추가</button>
+    <details id="phoneHow">
+      <summary>휴대폰에서 앱처럼 쓰기</summary>
+      <ul class="steps">
+        <li><b>갤럭시(크롬):</b> 오른쪽 위 ⋮ → <b>홈 화면에 추가</b> → <b>설치</b>. 그다음부터는 갤러리에서 사진을 고르고 <b>공유 → 리뷰 작성기</b>를 누르면 바로 써 줘요.</li>
+        <li><b>아이폰(사파리):</b> 공유 버튼 → <b>홈 화면에 추가</b>. 앱을 열고 <b>사진 고르기</b>를 누르세요. (갤러리 공유 메뉴에는 안 나와요)</li>
+        <li>Gemini API 키는 기기마다 한 번씩 저장해야 해요. 아이폰은 홈 화면에 추가한 앱 안에서 저장해 주세요.</li>
+      </ul>
+    </details>
+  </section>
 
   <div class="grid">
     <div>
@@ -179,6 +219,8 @@ select { width: 100%; font: inherit; color: var(--ink); background: var(--bg); b
       <section class="card" id="outCard">
         <div class="empty" id="empty">왼쪽에서 주문을 고르거나 사진을 넣고 <b>리뷰 쓰기</b>를 눌러 주세요.</div>
         <div id="out" hidden>
+          <label class="f" for="outProduct">상품명 <span class="hint">다르면 고치고 다시 쓰기</span></label>
+          <input type="text" id="outProduct" style="margin-bottom:14px">
           <div class="out-head"><span class="out-title">제목</span><button class="btn small" data-copy="outTitle">복사</button></div>
           <input type="text" id="outTitle">
           <div class="out-head"><span class="out-title">본문 <span class="count" id="outCount"></span></span><button class="btn small" data-copy="outBody">복사</button></div>
@@ -353,6 +395,7 @@ function buildPrompt(api = false, hasPhotos = true) {
   p.push("");
   if (api) {
     p.push("title 에는 제목 한 줄만, body 에는 템플릿 섹션을 채운 본문만 넣어 주세요 ([제목] 줄은 body 에 넣지 않기).");
+    if (!product) p.push(`product 에는 무슨 상품인지 짧게 적어 주세요. ${hasPhotos ? "포장·라벨의 글자를 먼저 읽고, 브랜드나 모델명은 글자로 보일 때만 적으세요. 안 보이면 '스텐 텀블러'처럼 종류만 적으세요." : "배송 정보의 상품명을 쓰세요."}`);
     p.push("body 는 섹션 제목(■ 줄)마다 줄을 바꾸고, 섹션 사이에는 빈 줄을 하나 넣어 주세요.");
   } else {
     p.push("출력 형식 (설명이나 인사말 없이 이것만):");
@@ -398,6 +441,9 @@ $("#stars").onclick = (e) => { const n = e.target.dataset.n; if (n) { state.rati
 function renderLength() { document.querySelectorAll("#length button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === state.length)); }
 $("#length").onclick = (e) => { const v = e.target.dataset.v; if (v) { state.length = v; store.set(K.len, v); renderLength(); refresh(); } };
 ["#ship", "#product", "#notes", "#refReviews"].forEach((s) => $(s).addEventListener("input", refresh));
+// 위쪽 '한마디'와 아래 '메모'는 같은 값이다
+$("#quickNote").addEventListener("input", (e) => { $("#notes").value = e.target.value; refresh(); });
+$("#notes").addEventListener("input", (e) => { $("#quickNote").value = e.target.value; });
 $("#sponsored").addEventListener("change", refresh);
 
 $("#openGemini").onclick = async () => {
@@ -459,6 +505,7 @@ $("#saveKey").onclick = () => {
   const k = $("#apiKey").value.trim();
   if (!/^[\w.-]{20,}$/.test(k)) { toast("키를 다시 확인해 주세요"); return; }
   store.set(KEY_KEY, k); $("#apiKey").value = ""; renderKey(); $("#keyDetails").open = false; toast("키를 저장했어요");
+  if (waitingKey) run(); // 사진을 먼저 고르고 키를 나중에 넣었으면 이어서 쓴다
 };
 $("#delKey").onclick = () => { store.del(KEY_KEY); renderKey(); toast("키를 지웠어요"); };
 const FALLBACK_MODEL = "gemini-flash-lite-latest";
@@ -472,6 +519,7 @@ const SCHEMA = {
   properties: {
     title: { type: "string", description: "40자 이내 한 줄 제목" },
     body: { type: "string", description: "템플릿 섹션을 채운 상품평 본문" },
+    product: { type: "string", description: "상품 이름 (짧게)" },
   },
   required: ["title", "body"],
 };
@@ -488,14 +536,34 @@ function findText(o) {
   }
   return "";
 }
+let waitingKey = false;
 async function writeReview() {
-  const key = getKey();
-  if (!key) { $("#keyDetails").open = true; $("#keyDetails").scrollIntoView({ behavior: "smooth", block: "center" }); throw new Error("먼저 Gemini API 키를 저장해 주세요."); }
+  waitingKey = !getKey();
+  if (waitingKey) { $("#keyDetails").open = true; $("#keyDetails").scrollIntoView({ behavior: "smooth", block: "center" }); throw new Error(photos.length ? "이 기기에 Gemini API 키가 없어요. 아래에 키를 저장하면 바로 이어서 써요." : "먼저 Gemini API 키를 저장해 주세요."); }
   if (!photos.length && !$("#product").value.trim() && !$("#ship").value.trim()) throw new Error("사진이 없으면 상품명이나 배송 정보는 있어야 해요. 위 '리뷰 쓸 쿠팡 상품'에서 상품을 고르거나 상품명을 적어 주세요.");
-  const input = [];
-  photos.forEach((p) => input.push({ type: "image", data: p.data, mime_type: "image/jpeg" }));
-  input.push({ type: "text", text: buildPrompt(true, photos.length > 0) });
-
+  const images = photos.map((p) => ({ type: "image", data: p.data, mime_type: "image/jpeg" }));
+  // 상품을 안 골랐는데 쿠팡 목록이 있으면, 사진이 목록의 어느 상품인지 먼저 찾는다
+  if (images.length && ORDERS.length && !$("#product").value.trim() && !$("#ship").value.trim()) {
+    working("어떤 상품인지 찾는 중…");
+    const i = await matchOrder(images.slice(0, 3)).catch(() => -1); // 못 찾아도 사진만 보고 쓴다
+    if (i >= 0) pickOrder(i);
+    working("사진 보고 쓰는 중…");
+  }
+  const out = await askGemini([...images, { type: "text", text: buildPrompt(true, photos.length > 0) }], SCHEMA);
+  if (!out.title || !out.body) throw new Error("Gemini가 빈 답을 줬어요. 다시 쓰기를 눌러 주세요.");
+  let body = String(out.body).trim();
+  if ($("#sponsored").checked && !body.includes(SPONSOR_LINE)) body += `\n\n${SPONSOR_LINE}`;
+  return { title: String(out.title).trim(), body, product: String(out.product || "").trim().slice(0, 200) };
+}
+async function matchOrder(images) {
+  const list = ORDERS.map((o, i) => `${i + 1}. ${o.name}${o.option ? ` (${o.option})` : ""}`).join("\n");
+  const text = `사진 속 상품이 아래 구매 목록의 몇 번인지 골라 주세요. 포장·라벨의 글자와 생김새를 보고, 확실하지 않거나 목록에 없으면 0을 주세요.\n\n<목록>\n${list}\n</목록>`;
+  const r = await askGemini([...images, { type: "text", text }], { type: "object", properties: { number: { type: "integer", description: "목록 번호. 없으면 0" } }, required: ["number"] });
+  const n = Number(r.number);
+  return Number.isInteger(n) && n >= 1 && n <= ORDERS.length ? n - 1 : -1;
+}
+async function askGemini(input, schema) {
+  const key = getKey();
   async function call(model, waitMs) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), waitMs);
@@ -505,7 +573,7 @@ async function writeReview() {
         signal: ctl.signal,
         // Api-Revision 헤더는 브라우저 사전 확인(CORS)에서 막혀서 보내지 않는다
         headers: { "content-type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({ model, input, response_format: { type: "text", mime_type: "application/json", schema: SCHEMA } }),
+        body: JSON.stringify({ model, input, response_format: { type: "text", mime_type: "application/json", schema } }),
       });
       const raw = await res.json().catch(() => ({}));
       return { res, j: Array.isArray(raw) ? raw[0] || {} : raw };
@@ -519,7 +587,7 @@ async function writeReview() {
   let r = await call(chosen, chosen === FALLBACK_MODEL ? 120000 : 60000);
   const busy = !r.res || r.res.status === 503 || r.res.status === 500;
   if (busy && chosen !== FALLBACK_MODEL) {
-    $("#go").innerHTML = '<span class="spinner"></span>바빠서 Flash-Lite로 다시 쓰는 중…';
+    working("바빠서 Flash-Lite로 다시 쓰는 중…");
     r = await call(FALLBACK_MODEL, 120000);
   }
   if (!r.res) {
@@ -537,29 +605,64 @@ async function writeReview() {
     throw new Error(`Gemini 오류 (${res.status}) ${msg}`);
   }
   const text = findText(j).trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
-  let out;
-  try { out = JSON.parse(text); } catch { throw new Error("Gemini 응답을 읽지 못했어요. 다시 쓰기를 눌러 주세요."); }
-  if (!out.title || !out.body) throw new Error("Gemini가 빈 답을 줬어요. 다시 쓰기를 눌러 주세요.");
-  let body = String(out.body).trim();
-  if ($("#sponsored").checked && !body.includes(SPONSOR_LINE)) body += `\n\n${SPONSOR_LINE}`;
-  return { title: String(out.title).trim(), body };
+  try { return JSON.parse(text) || {}; } catch { throw new Error("Gemini 응답을 읽지 못했어요. 다시 쓰기를 눌러 주세요."); }
 }
+function working(msg) {
+  const html = `<span class="spinner"></span>${esc(msg)}`;
+  $("#go").innerHTML = html;
+  $("#quickMsg").className = "status"; $("#quickMsg").innerHTML = html;
+}
+let busyWriting = false;
+let last = null; // 마지막으로 리뷰를 쓸 때 쓴 값. 다음 상품 사진을 고르면 그대로 남은 값은 비운다
+const FIELDS = ["#product", "#ship", "#notes", "#refReviews"];
 async function run() {
+  if (busyWriting) return;
+  busyWriting = true;
+  const buttons = ["#go", "#again", "#quickCam", "#quickAlbum"].map($);
   $("#err").textContent = "";
-  const go = $("#go"), again = $("#again");
-  go.disabled = again.disabled = true;
-  go.innerHTML = '<span class="spinner"></span>사진 보고 쓰는 중…';
+  buttons.forEach((b) => { b.disabled = true; });
+  working(photos.length ? "사진 보고 쓰는 중…" : "쓰는 중…");
   try {
     const r = await writeReview();
+    if (!$("#product").value.trim() && r.product) { $("#product").value = r.product; refresh(); }
+    $("#outProduct").value = $("#product").value;
     $("#outTitle").value = r.title; $("#outBody").value = r.body; updateOutCount();
     $("#empty").hidden = true; $("#out").hidden = false;
-    if (window.innerWidth < 820) $("#outCard").scrollIntoView({ behavior: "smooth" });
+    last = Object.fromEntries(FIELDS.map((s) => [s, $(s).value]));
+    $("#quickMsg").textContent = "다 썼어요. 다음 상품은 사진을 새로 고르면 돼요.";
+    if (window.innerWidth <= 820) $("#outCard").scrollIntoView({ behavior: "smooth" });
   } catch (e) {
     $("#err").textContent = e.message;
+    $("#quickMsg").className = "status bad"; $("#quickMsg").textContent = e.message;
+    if (last && !waitingKey) $("#quickMsg").scrollIntoView({ behavior: "smooth", block: "center" });
   } finally {
-    go.disabled = again.disabled = false; go.textContent = "리뷰 쓰기";
+    busyWriting = false;
+    buttons.forEach((b) => { b.disabled = false; });
+    $("#go").textContent = "리뷰 쓰기";
   }
 }
+// 사진 찍기·사진 고르기·갤러리 공유: 사진을 넣고 바로 쓴다
+async function quickStart(files) {
+  if (!files.length) return;
+  if (busyWriting) { toast("지금 쓰는 중이에요"); return; }
+  if (last) {
+    photos.length = 0;
+    if ($("#product").value === last["#product"]) { $("#productLink").hidden = true; renderOrders(); }
+    for (const s of FIELDS) if ($(s).value === last[s]) $(s).value = "";
+    $("#quickNote").value = $("#notes").value;
+    state.rating = 5; renderStars();
+    last = null; refresh();
+  }
+  working("사진 준비하는 중…");
+  await addFiles(files);
+  if (!photos.length) { $("#quickMsg").className = "status bad"; $("#quickMsg").textContent = $("#err").textContent || "사진을 읽지 못했어요."; $("#go").textContent = "리뷰 쓰기"; return; }
+  await run();
+}
+for (const [btn, input] of [["#quickCam", "#camFile"], ["#quickAlbum", "#albumFile"]]) {
+  $(btn).onclick = () => $(input).click();
+  $(input).onchange = (e) => { const files = [...e.target.files]; e.target.value = ""; quickStart(files); };
+}
+$("#outProduct").addEventListener("input", (e) => { $("#product").value = e.target.value; if (last) last["#product"] = e.target.value; refresh(); });
 $("#go").onclick = run;
 $("#again").onclick = run;
 function updateOutCount() { $("#outCount").textContent = `${$("#outBody").value.length.toLocaleString()}자`; }
@@ -594,16 +697,19 @@ function renderOrders() {
 }
 $("#orders").onclick = (e) => {
   const b = e.target.closest(".order"); if (!b) return;
-  const o = ORDERS[+b.dataset.i];
-  document.querySelectorAll(".order").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  pickOrder(+b.dataset.i); toast("상품명과 배송 정보를 채웠어요");
+};
+function pickOrder(i) {
+  const o = ORDERS[i];
+  document.querySelectorAll(".order").forEach((x) => x.setAttribute("aria-pressed", +x.dataset.i === i));
   $("#product").value = o.name + (o.option ? ` (${o.option})` : "");
   $("#ship").value = orderToShip(o);
   // 확장 프로그램이 가져온 그 상품의 상품평이 있으면 채우고, 없으면 비운다 (다른 상품 리뷰가 섞이지 않게)
   $("#refReviews").value = o.reviews && o.reviews.length ? formatReviews(o.reviews) : "";
   const link = $("#productLink");
   link.hidden = !o.url; if (o.url) link.href = o.url;
-  refresh(); toast("상품명과 배송 정보를 채웠어요");
-};
+  refresh();
+}
 // 즐겨찾기 버튼(북마클릿). 쿠팡 주문목록 화면에서 돌아가며, 주문을 읽어
 // 리뷰 작성기 주소의 # 뒤에 담아 새 탭으로 연다 (# 뒤는 서버로 전송되지 않음).
 // 이 함수는 쿠팡 화면 안에서 혼자 돌기 때문에 바깥 변수를 쓰면 안 된다.
@@ -845,6 +951,7 @@ function sanitize(j) {
 function showOrders(j) {
   ORDERS = j ? j.orders : [];
   const has = ORDERS.length > 0;
+  $("#ordersCard").classList.toggle("none", !has);
   $("#ordersEmpty").hidden = has; $("#ordersHint").hidden = !has; $("#clearOrders").hidden = !has;
   $("#ordersAt").textContent = has && j.fetchedAt ? `${new Date(j.fetchedAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })} 기준` : "";
   renderOrders();
@@ -884,6 +991,23 @@ $("#extCollect").onclick = () => {
 };
 
 renderStars(); renderLength(); refresh();
+
+// ── 홈 화면 앱 + 갤러리 공유 (sw.js 가 공유받은 사진을 잠깐 보관해 둔다) ──
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+let installEvent = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvent = e; $("#install").hidden = false; });
+$("#install").onclick = async () => { if (!installEvent) return; installEvent.prompt(); await installEvent.userChoice; installEvent = null; $("#install").hidden = true; };
+if (matchMedia("(display-mode: standalone)").matches || navigator.standalone) $("#phoneHow").hidden = true;
+if (new URLSearchParams(location.search).has("shared")) (async () => {
+  history.replaceState(null, "", location.pathname);
+  const files = [];
+  try {
+    const cache = await caches.open("rw-shared");
+    for (const req of await cache.keys()) { const b = await (await cache.match(req)).blob(); files.push(new File([b], "shared.jpg", { type: b.type || "image/jpeg" })); }
+    await caches.delete("rw-shared"); // 읽고 나면 바로 지운다
+  } catch {}
+  if (files.length) quickStart(files); else toast("공유받은 사진이 없어요. 사진 고르기를 눌러 주세요");
+})();
 </script>
 </body>
 </html>
