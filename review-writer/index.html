@@ -175,6 +175,14 @@ select { width: 100%; font: inherit; color: var(--ink); background: var(--bg); b
         </div>
         <p class="hint" id="ordersHint" hidden>상품을 누르면 상품명·배송 정보·참고 상품평이 채워져요. 목록을 새로 받으려면 위 자동 가져오기 버튼을 누르거나, 쿠팡 리뷰관리 → 리뷰 작성 화면에서 즐겨찾기 버튼을 다시 누르세요.</p>
         <div class="orders" id="orders"></div>
+        <p class="hint" id="allDone" hidden>목록의 상품을 모두 썼어요.</p>
+        <div id="doneBox" style="margin-top:10px" hidden>
+          <button class="btn small" id="showDone" aria-expanded="false"></button>
+          <div id="donePanel" hidden>
+            <p class="hint" style="margin-top:8px">누르면 목록으로 돌아가요.</p>
+            <div class="orders" id="doneOrders" style="opacity:.7"></div>
+          </div>
+        </div>
         <div id="sendBox" style="margin-top:10px" hidden>
           <button class="btn small" id="sendPhone" aria-expanded="false">휴대폰으로 목록 보내기</button>
           <div id="sendPanel" hidden>
@@ -464,6 +472,7 @@ function renderLength() { document.querySelectorAll("#length button").forEach((b
 $("#length").onclick = (e) => { const v = e.target.dataset.v; if (v) { state.length = v; store.set(K.len, v); renderLength(); refresh(); } };
 ["#ship", "#product", "#notes", "#refReviews"].forEach((s) => $(s).addEventListener("input", refresh));
 // 위쪽 '한마디'와 아래 '메모'는 같은 값이다
+$("#product").addEventListener("input", () => { picked = null; });
 $("#quickNote").addEventListener("input", (e) => { $("#notes").value = e.target.value; refresh(); });
 $("#notes").addEventListener("input", (e) => { $("#quickNote").value = e.target.value; });
 $("#sponsored").addEventListener("change", refresh);
@@ -650,6 +659,7 @@ async function run() {
     $("#outProduct").value = $("#product").value;
     $("#outTitle").value = r.title; $("#outBody").value = r.body; updateOutCount();
     $("#empty").hidden = true; $("#out").hidden = false;
+    writtenFor = picked;
     last = Object.fromEntries(FIELDS.map((s) => [s, $(s).value]));
     $("#quickMsg").textContent = "다 썼어요. 다음 상품은 사진을 새로 고르면 돼요.";
     if (window.innerWidth <= 820) $("#outCard").scrollIntoView({ behavior: "smooth" });
@@ -669,7 +679,7 @@ async function quickStart(files) {
   if (busyWriting) { toast("지금 쓰는 중이에요"); return; }
   if (last) {
     photos.length = 0;
-    if ($("#product").value === last["#product"]) { $("#productLink").hidden = true; renderOrders(); }
+    if ($("#product").value === last["#product"]) { $("#productLink").hidden = true; picked = null; renderOrders(); }
     for (const s of FIELDS) if ($(s).value === last[s]) $(s).value = "";
     $("#quickNote").value = $("#notes").value;
     state.rating = 5; renderStars();
@@ -684,7 +694,7 @@ for (const [btn, input] of [["#quickCam", "#camFile"], ["#quickAlbum", "#albumFi
   $(btn).onclick = () => $(input).click();
   $(input).onchange = (e) => { const files = [...e.target.files]; e.target.value = ""; quickStart(files); };
 }
-$("#outProduct").addEventListener("input", (e) => { $("#product").value = e.target.value; if (last) last["#product"] = e.target.value; refresh(); });
+$("#outProduct").addEventListener("input", (e) => { $("#product").value = e.target.value; picked = writtenFor = null; if (last) last["#product"] = e.target.value; refresh(); });
 $("#go").onclick = run;
 $("#again").onclick = run;
 function updateOutCount() { $("#outCount").textContent = `${$("#outBody").value.length.toLocaleString()}자`; }
@@ -692,12 +702,33 @@ $("#outBody").addEventListener("input", updateOutCount);
 document.addEventListener("click", async (e) => {
   const id = e.target.dataset?.copy; if (!id) return;
   const text = id === "all" ? `${$("#outTitle").value}\n\n${$("#outBody").value}` : $("#" + id).value;
-  try { await navigator.clipboard.writeText(text); toast("복사했어요"); } catch { toast("복사하지 못했어요"); }
+  try { await navigator.clipboard.writeText(text); } catch { toast("복사하지 못했어요"); return; }
+  const drop = id !== "outTitle" && writtenFor && ORDERS.some((o) => orderId(o) === writtenFor);
+  if (drop) { setDone(writtenFor, true); showOrders(LIST); }
+  toast(drop ? "복사했어요 · 목록에서 뺐어요" : "복사했어요");
 });
 renderKey();
 
 // ── 쿠팡 주문 목록 (즐겨찾기 버튼으로 가져와 이 브라우저에 저장) ──
-let ORDERS = [];
+let ORDERS = [];      // 화면에 보이는 목록 (리뷰 쓴 상품은 뺀 것)
+let LIST = null;      // 가져온 목록 전체
+let picked = null;    // 지금 고른 상품
+let writtenFor = null; // 화면의 리뷰가 어느 상품 것인지
+// ── 리뷰 쓴 상품: 본문을 복사하면 쓴 것으로 보고 목록에서 뺀다 ──
+const DONE_KEY = "review-writer:done"; // { 상품: 복사한 시각 }
+const orderId = (o) => [o.name, o.option, o.orderDate, o.deliveredAt].map((v) => v || "").join("|");
+function getDone() { try { const d = JSON.parse(store.get(DONE_KEY)); return d && typeof d === "object" ? d : {}; } catch { return {}; } }
+function setDone(id, on) {
+  const d = getDone();
+  if (on) d[id] = Date.now(); else delete d[id];
+  store.set(DONE_KEY, JSON.stringify(Object.fromEntries(Object.entries(d).sort((a, b) => b[1] - a[1]).slice(0, 300))));
+}
+// 복사한 뒤에 쿠팡 '리뷰 작성' 화면에서 새로 가져왔는데도 남아 있으면 아직 안 올린 상품이라 다시 보여 준다.
+// 주문목록에서 온 상품(orderDate 있음)은 이미 쓴 것도 섞여 나오므로 계속 뺀다.
+function isDone(o, fetchedAt, done) {
+  const at = done[orderId(o)]; if (!at) return false;
+  return !!o.orderDate || !(Date.parse(fetchedAt) > at);
+}
 function orderToShip(o) {
   const d = o.orderDate ? o.orderDate.split("-").map(Number) : null;
   const dv = o.deliveredAt ? o.deliveredAt.split("-").map(Number) : null; // 리뷰 작성 목록에는 주문일 대신 배송일만 있다
@@ -710,19 +741,19 @@ function orderToShip(o) {
     o.delivery ? `배송 방식: ${o.delivery}` : "",
   ].filter(Boolean).join("\n");
 }
-function renderOrders() {
-  $("#orders").innerHTML = ORDERS.map((o, i) => `
-    <button type="button" class="order" data-i="${i}" aria-pressed="false">
+const orderCard = (o, i) => `
+    <button type="button" class="order" data-i="${i}" aria-pressed="${!!picked && picked === orderId(o)}">
       ${o.imageUrl ? `<img src="${esc(o.imageUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : "<img alt=''>"}
       <span><span class="nm">${esc(o.name)}</span><span class="meta">${esc([o.orderDate && `${o.orderDate} 주문`, o.deliveredAt && `${o.deliveredAt} 배송`, o.arrival || (!o.deliveredAt && o.status), o.delivery, o.reviews && o.reviews.length && `상품평 ${o.reviews.length}개`].filter(Boolean).join(" · "))}</span></span>
-    </button>`).join("");
-}
+    </button>`;
+function renderOrders() { $("#orders").innerHTML = ORDERS.map(orderCard).join(""); }
 $("#orders").onclick = (e) => {
   const b = e.target.closest(".order"); if (!b) return;
   pickOrder(+b.dataset.i); toast("상품명과 배송 정보를 채웠어요");
 };
 function pickOrder(i) {
   const o = ORDERS[i];
+  picked = orderId(o);
   document.querySelectorAll(".order").forEach((x) => x.setAttribute("aria-pressed", +x.dataset.i === i));
   $("#product").value = o.name + (o.option ? ` (${o.option})` : "");
   $("#ship").value = orderToShip(o);
@@ -971,14 +1002,26 @@ function sanitize(j) {
   return orders.length ? { fetchedAt: str(j.fetchedAt), orders } : null;
 }
 function showOrders(j) {
-  ORDERS = j ? j.orders : [];
-  const has = ORDERS.length > 0;
+  LIST = j;
+  const all = j ? j.orders : [], done = getDone();
+  ORDERS = all.filter((o) => !isDone(o, j.fetchedAt, done));
+  const hidden = all.filter((o) => isDone(o, j.fetchedAt, done));
+  const has = all.length > 0;
+  $("#allDone").hidden = !has || ORDERS.length > 0;
+  $("#doneBox").hidden = !hidden.length;
+  $("#showDone").textContent = `리뷰 쓴 상품 ${hidden.length}개 보기`;
+  $("#doneOrders").innerHTML = hidden.map(orderCard).join("");
+  $("#doneOrders").onclick = (e) => {
+    const b = e.target.closest(".order"); if (!b) return;
+    setDone(orderId(hidden[+b.dataset.i]), false); showOrders(LIST); toast("목록으로 되돌렸어요");
+  };
   $("#ordersCard").classList.toggle("none", !has);
-  $("#sendBox").hidden = !has; $("#sendPanel").hidden = true; $("#sendPhone").setAttribute("aria-expanded", "false");
-  $("#ordersEmpty").hidden = has; $("#ordersHint").hidden = !has; $("#clearOrders").hidden = !has;
+  $("#sendBox").hidden = !ORDERS.length; $("#sendPanel").hidden = true; $("#sendPhone").setAttribute("aria-expanded", "false");
+  $("#ordersEmpty").hidden = has; $("#ordersHint").hidden = !ORDERS.length; $("#clearOrders").hidden = !has;
   $("#ordersAt").textContent = has && j.fetchedAt ? `${new Date(j.fetchedAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })} 기준` : "";
   renderOrders();
 }
+$("#showDone").onclick = () => { const p = $("#donePanel"); p.hidden = !p.hidden; $("#showDone").setAttribute("aria-expanded", String(!p.hidden)); };
 $("#clearOrders").onclick = () => { store.del(ORDERS_KEY); showOrders(null); };
 (() => {
   const fresh = sanitize(readHashOrders());
@@ -1032,6 +1075,7 @@ async function unpackList(s) {
   return JSON.parse(new TextDecoder().decode(await pipe(z, new DecompressionStream("deflate-raw"))));
 }
 const savedList = () => { try { return sanitize(JSON.parse(store.get(ORDERS_KEY))); } catch { return null; } };
+const visibleList = () => (ORDERS.length ? { fetchedAt: LIST.fetchedAt, orders: ORDERS } : null);
 async function listLinks(j) {
   const rows = j.orders.map((o) => LIST_COLS.map((c) => o[c] || 0));
   for (let pages = 1; ; pages++) {
@@ -1055,7 +1099,7 @@ $("#qrNext").onclick = () => { qrAt++; drawQr(); };
 $("#sendPhone").onclick = async () => {
   const panel = $("#sendPanel");
   if (!panel.hidden) { panel.hidden = true; $("#sendPhone").setAttribute("aria-expanded", "false"); return; }
-  const j = savedList(); if (!j) return;
+  const j = visibleList(); if (!j) return;
   panel.hidden = false; $("#sendPhone").setAttribute("aria-expanded", "true");
   try {
     if (!window.qrcode) await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "qrcode.js"; s.onload = ok; s.onerror = no; document.head.append(s); });
@@ -1063,7 +1107,7 @@ $("#sendPhone").onclick = async () => {
   } catch { $("#qrNav").hidden = true; $("#qr").textContent = "QR을 만들지 못했어요. 아래 파일로 보내 주세요."; }
 };
 $("#sendFile").onclick = () => {
-  const j = savedList(); if (!j) return;
+  const j = visibleList(); if (!j) return;
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(j)], { type: "text/plain" }));
   a.download = "쿠팡목록.txt"; a.click();
